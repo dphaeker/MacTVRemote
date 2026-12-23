@@ -1,0 +1,14 @@
+# Apple TV
+pyatv==0.18.0
+# pyatv calls the 1.x interface; pairing fails with srptools 2.
+srptools>=1,<2
+# PlayStation. playdirector itself is in requirements-nodeps.txt.
+aiohttp>=3.9,<4
+async-timeout>=4,<6
+cryptography>=44.0.1
+protobuf>=6.31.1,<7
+pycryptodomex>=3.20
+pyee>=12,<13
+pyps4-2ndscreen>=1.2.1,<2
+PyYAML>=6,<7
+requests>=2.31,<3

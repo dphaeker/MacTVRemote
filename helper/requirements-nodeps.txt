@@ -1,0 +1,4 @@
+# Installed with --no-deps: its netifaces dependency has no prebuilt wheel for
+# current Python versions and is only used on Windows. helper/vendor/netifaces.py
+# stands in for it.
+playdirector==0.4.2

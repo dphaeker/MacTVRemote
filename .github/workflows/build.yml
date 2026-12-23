@@ -1,0 +1,41 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  helper:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # pyatv's simulated Apple TV is in its repository, not its package.
+      - uses: actions/checkout@v4
+        with:
+          repository: postlund/pyatv
+          ref: v0.18.0
+          path: pyatv
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: |
+          pip install -c helper/constraints.txt -r helper/requirements.txt
+          pip install -r helper/requirements-dev.txt
+          pip install --no-deps -r helper/requirements-nodeps.txt
+      - run: python -m pytest
+        working-directory: helper
+        env:
+          PYATV_SOURCE: ${{ github.workspace }}/pyatv
+
+  app:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/build_app.sh
+      - run: swift test --package-path app
+        env:
+          HELPER_PYTHON: ${{ github.workspace }}/build/MacTVRemote.app/Contents/Resources/python/bin/python3
