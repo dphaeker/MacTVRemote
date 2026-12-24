@@ -25,6 +25,7 @@ struct RemoteView: View {
             Spacer(minLength: 0)
             if state?.keyboard == true { typing }
             Text(shortcuts).font(.caption).foregroundStyle(.secondary)
+                .lineLimit(1).minimumScaleFactor(0.8)
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
