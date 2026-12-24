@@ -9,9 +9,9 @@ struct MacTVRemoteApp: App {
     var body: some Scene {
         Window("MacTVRemote", id: "main") {
             ContentView(model: delegate.model)
-                .frame(minWidth: 620, minHeight: 600)
+                .frame(minWidth: 680, minHeight: 680)
         }
-        .defaultSize(width: 680, height: 680)
+        .defaultSize(width: 720, height: 720)
         .commands {
             CommandGroup(after: .newItem) {
                 Button("Search for Devices") {

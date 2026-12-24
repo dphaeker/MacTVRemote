@@ -13,12 +13,15 @@ struct RemoteView: View {
     private var isOn: Bool { model.power(of: device) == .on }
 
     var body: some View {
-        VStack(spacing: 22) {
+        VStack(spacing: 14) {
             header
             if let playing = state?.playing { NowPlayingView(playing: playing) }
             Spacer(minLength: 0)
-            DirectionPad(press: press)
-            if device.kind == .ps5 { ps5Buttons } else { appleTVButtons }
+            if device.kind == .ps5 {
+                DualSenseLayout(press: press)
+            } else {
+                SiriRemoteLayout(press: press)
+            }
             Spacer(minLength: 0)
             if state?.keyboard == true { typing }
             Text(shortcuts).font(.caption).foregroundStyle(.secondary)
@@ -73,49 +76,6 @@ struct RemoteView: View {
         return "Turn On"
     }
 
-    private var appleTVButtons: some View {
-        VStack(spacing: 14) {
-            HStack(spacing: 14) {
-                key("Back", "chevron.backward", .back)
-                key("Home", "tv", .home)
-                key("Control Center", "switch.2", .controlCenter)
-            }
-            HStack(spacing: 14) {
-                key("Back 10 Seconds", "gobackward.10", .skipBackward)
-                key("Play or Pause", "playpause.fill", .playPause)
-                key("Forward 10 Seconds", "goforward.10", .skipForward)
-            }
-            HStack(spacing: 14) {
-                key("Volume Down", "speaker.minus.fill", .volumeDown)
-                key("Volume Up", "speaker.plus.fill", .volumeUp)
-            }
-        }
-    }
-
-    private var ps5Buttons: some View {
-        VStack(spacing: 14) {
-            HStack(spacing: 14) {
-                key("Square", "square", .square)
-                key("Triangle", "triangle", .triangle)
-                key("Circle (Back)", "circle", .back)
-                key("Cross (Select)", "xmark", .select)
-            }
-            HStack(spacing: 14) {
-                key("Create", "square.and.arrow.up", .create)
-                key("Home", "house.fill", .home)
-                key("Control Center", "switch.2", .controlCenter)
-                key("Options", "line.3.horizontal", .options)
-            }
-            HStack(spacing: 14) {
-                textKey("L2", .l2)
-                textKey("L1", .l1)
-                key("Touchpad", "hand.point.up.left", .touchpad)
-                textKey("R1", .r1)
-                textKey("R2", .r2)
-            }
-        }
-    }
-
     private var typing: some View {
         HStack {
             TextField("Type on \(device.name)", text: $text)
@@ -145,27 +105,6 @@ struct RemoteView: View {
 
     // MARK: Actions
 
-    private func key(_ label: String, _ symbol: String, _ button: RemoteButton) -> some View {
-        keyShape(label, button) { Image(systemName: symbol) }
-    }
-
-    private func textKey(_ label: String, _ button: RemoteButton) -> some View {
-        keyShape(label, button) { Text(label) }
-    }
-
-    private func keyShape<Face: View>(
-        _ label: String, _ button: RemoteButton, @ViewBuilder face: @escaping () -> Face
-    ) -> some View {
-        HoldableButton(
-            label: label, tap: { press(button, false) }, hold: { press(button, true) }
-        ) {
-            face()
-                .font(.system(size: 17, weight: .medium))
-                .frame(width: 48, height: 40)
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 11))
-        }
-    }
-
     private func press(_ button: RemoteButton, _ hold: Bool) {
         remoteFocused = true
         Task { await model.press(button, hold: hold, on: device) }
@@ -179,7 +118,9 @@ struct RemoteView: View {
     }
 
     private func handleKey(_ key: KeyPress) -> KeyPress.Result {
-        guard key.modifiers.subtracting([.numericPad, .function]).isEmpty else { return .ignored }
+        guard key.modifiers.isDisjoint(with: [.command, .control, .option]) else {
+            return .ignored
+        }
         switch key.key {
         case .upArrow: press(.up, false)
         case .downArrow: press(.down, false)
@@ -225,68 +166,5 @@ private struct NowPlayingView: View {
         .padding(12)
         .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
         .frame(maxWidth: 380)
-    }
-}
-
-/// Four arrows around a select button.
-private struct DirectionPad: View {
-    let press: (RemoteButton, Bool) -> Void
-
-    var body: some View {
-        ZStack {
-            Circle().fill(.quaternary)
-            arrow("Up", "chevron.up", .up).offset(y: -76)
-            arrow("Down", "chevron.down", .down).offset(y: 76)
-            arrow("Left", "chevron.left", .left).offset(x: -76)
-            arrow("Right", "chevron.right", .right).offset(x: 76)
-            HoldableButton(
-                label: "Select", tap: { press(.select, false) }, hold: { press(.select, true) }
-            ) {
-                Circle().fill(.background).shadow(radius: 1).frame(width: 88, height: 88)
-            }
-        }
-        .frame(width: 216, height: 216)
-    }
-
-    private func arrow(_ label: String, _ symbol: String, _ button: RemoteButton) -> some View {
-        HoldableButton(
-            label: label, tap: { press(button, false) }, hold: { press(button, true) }
-        ) {
-            Image(systemName: symbol)
-                .font(.system(size: 20, weight: .semibold))
-                .frame(width: 60, height: 60)
-                .contentShape(Rectangle())
-        }
-    }
-}
-
-/// A button that does something else when held for half a second.
-private struct HoldableButton<Content: View>: View {
-    let label: String
-    let tap: () -> Void
-    let hold: () -> Void
-    @ViewBuilder let content: () -> Content
-    @State private var held = false
-
-    var body: some View {
-        Button {
-            // The click that ends a hold isn't a tap as well.
-            if !held { tap() }
-            held = false
-        } label: {
-            content()
-        }
-        .buttonStyle(.plain)
-        .simultaneousGesture(
-            LongPressGesture(minimumDuration: 0.5).onEnded { _ in
-                held = true
-                hold()
-            }
-        )
-        // Letting go outside the button never reaches the action above.
-        .onHover { inside in if !inside { held = false } }
-        .help(label)
-        .accessibilityLabel(label)
-        .accessibilityAction(named: "Hold", hold)
     }
 }

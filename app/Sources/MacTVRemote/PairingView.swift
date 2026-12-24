@@ -84,9 +84,12 @@ struct PairingView: View {
         TextField("Page address, or your account ID", text: $account)
             .textFieldStyle(.roundedBorder)
             .onSubmit(saveAccount)
-        Button("Continue", action: saveAccount)
-            .buttonStyle(.borderedProminent)
-            .disabled(account.isEmpty)
+        HStack {
+            Button("Back") { Task { await model.cancelPairing(device) } }
+            Button("Continue", action: saveAccount)
+                .buttonStyle(.borderedProminent)
+                .disabled(account.isEmpty)
+        }
         Text("You only do this once. MacTVRemote never sees your password.")
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -111,7 +114,7 @@ struct PairingView: View {
             .onSubmit { submit(digits) }
             .onAppear { code = "" }
         HStack {
-            Button("Cancel") { Task { await model.cancelPairing(device) } }
+            Button("Back") { Task { await model.cancelPairing(device) } }
             Button("Pair") { submit(digits) }
                 .buttonStyle(.borderedProminent)
                 .disabled(code.count != digits)

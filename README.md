@@ -7,7 +7,8 @@ A Mac app that controls an Apple TV and a PS5 on your network.
 - **PS5:** moving through menus with every DualSense button except the sticks,
   home, wake, and rest mode. It doesn't show the PS5's picture.
 
-Click and hold a button to hold it on the device. The arrow keys, Return, Esc,
+The buttons sit where they do on a Siri Remote and a DualSense. Click and hold one
+to hold it on the device. The arrow keys, Return, Esc,
 Space and H also work.
 
 ## Build
