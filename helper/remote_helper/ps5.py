@@ -11,6 +11,7 @@ import playdirector
 from pyremoteplay import oauth
 
 from .errors import HelperError
+from .ps5_keyboard import KeyboardDevice
 from .store import Store
 
 _LOGGER = logging.getLogger(__name__)
@@ -22,6 +23,8 @@ WAKE_SECONDS = 45
 # The PS5 can't enter rest mode by itself while a session is open, so let go
 # of it after a few idle minutes. The next button press reconnects.
 IDLE_SECONDS = 300
+# A session that ends this soon after connecting was probably refused.
+EARLY_DROP_SECONDS = 15
 
 BUTTONS = {
     "up": "UP",
@@ -62,6 +65,8 @@ class PS5Backend:
         self._found: dict[str, dict] = {}
         self._controllers: dict[str, playdirector.ConsoleController] = {}
         self._watchers: dict[str, asyncio.Task] = {}
+        self._typed: dict[str, str] = {}  # Present while a keyboard is open.
+        self._no_typing: set[str] = set()
         # Discovery always uses the same local UDP port, so run one at a time.
         self._discovery = asyncio.Lock()
 
@@ -180,9 +185,23 @@ class PS5Backend:
             if device_id in self._found:
                 credentials["device_ip"] = self._found[device_id]["host-ip"]
             self._controllers[device_id] = playdirector.ConsoleController(
-                credentials, idle_seconds=IDLE_SECONDS
+                credentials,
+                idle_seconds=IDLE_SECONDS,
+                device_factory=lambda host: self._device(device_id, host),
             )
         return self._controllers[device_id]
+
+    def _device(self, device_id: str, host: str) -> KeyboardDevice:
+        def keyboard_changed(text: str | None) -> None:
+            if text is None:
+                self._typed.pop(device_id, None)
+            else:
+                self._typed[device_id] = text
+            self._emit("state", self._state(device_id, "on"))
+
+        device = KeyboardDevice(host, keyboard_changed)
+        device.keyboard_wanted = device_id not in self._no_typing
+        return device
 
     def _state(self, device_id: str, power: str) -> dict:
         controller = self._controllers.get(device_id)
@@ -191,7 +210,8 @@ class PS5Backend:
             "connected": bool(controller and controller.connected),
             "power": power,
             "playing": None,
-            "keyboard": False,
+            "keyboard": device_id in self._typed,
+            "text": self._typed.get(device_id),
         }
 
     async def _status(self, controller: Any) -> dict:
@@ -231,17 +251,30 @@ class PS5Backend:
 
     async def _watch(self, device_id: str, controller: Any) -> None:
         """Tell the app when the session ends, for example after going idle."""
+        started = asyncio.get_running_loop().time()
         while controller.connected:
             await asyncio.sleep(1)
+        self._typed.pop(device_id, None)
+        lasted = asyncio.get_running_loop().time() - started
+        if lasted < EARLY_DROP_SECONDS and device_id not in self._no_typing:
+            # Typing is the least proven part. Buttons matter more, so do
+            # without it until the app is reopened.
+            _LOGGER.warning("PS5 session ended early; reconnecting without typing")
+            self._no_typing.add(device_id)
+            controller.device.keyboard_wanted = False
         self._emit("state", self._state(device_id, "unknown"))
 
-    async def _drop(self, device_id: str) -> None:
+    def _stop_watching(self, device_id: str) -> None:
         watcher = self._watchers.pop(device_id, None)
         if watcher:
             watcher.cancel()
+
+    async def _drop(self, device_id: str) -> None:
+        self._stop_watching(device_id)
         controller = self._controllers.pop(device_id, None)
         if controller:
             await controller.close()
+        self._typed.pop(device_id, None)
 
     async def disconnect(self, device_id: str) -> None:
         await self._drop(device_id)
@@ -264,18 +297,34 @@ class PS5Backend:
         else:
             await controller.button(BUTTONS[button])
 
+    def _keyboard(self, device_id: str) -> Any:
+        controller = self._controllers.get(device_id)
+        keyboard = controller.device.keyboard if controller else None
+        if not (keyboard and keyboard.is_open and controller.connected):
+            raise HelperError("no_text_field", "Select a text field on the PS5 first.")
+        return keyboard
+
+    async def text(self, device_id: str, text: str) -> None:
+        self._keyboard(device_id).set_text(text)
+        self._typed[device_id] = text
+
+    async def text_done(self, device_id: str) -> None:
+        self._keyboard(device_id).accept()
+
     async def power(self, device_id: str, on: bool) -> None:
         controller = self._controller(device_id)
         if on:
             await self._wake(device_id, controller)
         else:
             await self._ensure(device_id, controller)
+            self._stop_watching(device_id)
             try:
                 await controller.standby()
             except (playdirector.ConsoleError, TimeoutError) as error:
                 raise HelperError(
                     "standby_failed", "The PS5 didn't go into rest mode."
                 ) from error
+            self._typed.pop(device_id, None)
             self._emit("state", self._state(device_id, "rest"))
 
     async def _wake(self, device_id: str, controller: Any) -> None:

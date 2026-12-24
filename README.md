@@ -9,7 +9,7 @@ A Mac app that controls an Apple TV and a PS5 on your network.
 
 The buttons sit where they do on a Siri Remote and a DualSense. Click and hold one
 to hold it on the device. The arrow keys, Return, Esc,
-Space and H also work.
+Space and H also work. When a text field is open on the TV, just type.
 
 ## Build
 

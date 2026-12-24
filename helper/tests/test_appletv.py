@@ -142,11 +142,20 @@ async def test_power(client, simulator):
 
 async def test_typing(client, simulator):
     await pair(client)
-    await client.call("text", device=DEVICE, text="severance")
-    # Typing is sent without a reply, so give it a moment to arrive.
-    await eventually(lambda: simulator.rti_text == "severance")
+    simulator.rti_text = "sev"
+    await client.call("connect", device=DEVICE)
+    await eventually(lambda: client.events[-1]["keyboard"])
+    assert client.events[-1]["text"] == "sev"
+
+    for text in ("seve", "sever", "sev", "dark", ""):
+        await client.call("text", device=DEVICE, text=text)
+        # Typing is sent without a reply, so give it a moment to arrive.
+        await eventually(lambda: simulator.rti_text == text)
+    assert all(event["keyboard"] for event in client.events[-1:])
+
     simulator.rti_focus_state = KeyboardFocusState.Unfocused
     await eventually(lambda: client.events[-1]["keyboard"] is False)
+    assert client.events[-1]["text"] is None
     assert await client.error("text", device=DEVICE, text="x") == "no_text_field"
 
 

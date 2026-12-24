@@ -36,6 +36,8 @@ public struct DeviceState: Codable, Hashable, Sendable {
     public var playing: NowPlaying?
     /// A text field is selected on the device, so typing will work.
     public var keyboard: Bool
+    /// What that field holds.
+    public var text: String?
 }
 
 public struct TVApp: Codable, Identifiable, Hashable, Sendable {

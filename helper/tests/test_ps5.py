@@ -36,11 +36,11 @@ class FakeConsole:
 
 
 class FakeController:
-    def __init__(self, console, credentials, idle_seconds):
+    def __init__(self, console, credentials, device):
         self.console = console
         self.credentials = credentials
         self.connected = False
-        self.device = None
+        self.device = device
         console.controllers.append(self)
 
     async def status(self):
@@ -86,8 +86,8 @@ def console(monkeypatch):
     monkeypatch.setattr(
         playdirector,
         "ConsoleController",
-        lambda credentials, idle_seconds: FakeController(
-            console, credentials, idle_seconds
+        lambda credentials, idle_seconds, device_factory: FakeController(
+            console, credentials, device_factory("192.0.2.5")
         ),
     )
     return console
@@ -199,3 +199,48 @@ async def test_forget(client, console):
     await pair(client)
     await client.call("forget", device=DEVICE)
     assert await client.error("connect", device=DEVICE) == "not_paired"
+
+
+class FakeKeyboard:
+    def __init__(self):
+        self.is_open = True
+        self.text = None
+        self.accepted = False
+
+    def set_text(self, text):
+        self.text = text
+
+    def accept(self):
+        self.accepted = True
+
+
+async def test_typing(client, console):
+    await pair(client)
+    assert await client.error("text", device=DEVICE, text="x") == "no_text_field"
+    await client.call("press", device=DEVICE, button="select")
+    device = console.controllers[-1].device
+    device.keyboard = FakeKeyboard()
+    device._listener("old")
+    assert client.events[-1]["keyboard"] and client.events[-1]["text"] == "old"
+    await client.call("text", device=DEVICE, text="new")
+    await client.call("text_done", device=DEVICE)
+    assert device.keyboard.text == "new" and device.keyboard.accepted
+    device._listener(None)
+    assert not client.events[-1]["keyboard"]
+
+
+async def test_typing_is_given_up_if_the_console_hangs_up(client, console):
+    await pair(client)
+    await client.call("press", device=DEVICE, button="up")
+    controller = console.controllers[-1]
+    assert controller.device.keyboard_wanted
+    controller.connected = False
+    await eventually(lambda: not controller.device.keyboard_wanted)
+    await client.call("press", device=DEVICE, button="up")
+    assert console.pressed[-1][0] == "UP"
+
+
+async def test_rest_mode_does_not_give_up_typing(client, console):
+    await pair(client)
+    await client.call("power", device=DEVICE, on=False)
+    assert not client.server.ps5._no_typing

@@ -66,13 +66,16 @@ class AppleTVSession(DeviceListener, PowerListener, PushListener, KeyboardListen
         self.closed = False
         self.playing: dict | None = None
         self.keyboard = False
+        self.text: str | None = None
+        self._reading: asyncio.Task | None = None
 
         atv.listener = self
         if self._available(FeatureName.PowerState):
             atv.power.listener = self
         if self._available(FeatureName.TextFocusState):
             atv.keyboard.listener = self
-            self.keyboard = atv.keyboard.text_focus_state == KeyboardFocusState.Focused
+            if atv.keyboard.text_focus_state == KeyboardFocusState.Focused:
+                self._keyboard_opened()
         if self._available(FeatureName.PushUpdates):
             atv.push_updater.listener = self
             atv.push_updater.start()
@@ -94,6 +97,7 @@ class AppleTVSession(DeviceListener, PowerListener, PushListener, KeyboardListen
             "power": power,
             "playing": self.playing,
             "keyboard": self.keyboard,
+            "text": self.text,
         }
 
     def publish(self) -> None:
@@ -103,13 +107,14 @@ class AppleTVSession(DeviceListener, PowerListener, PushListener, KeyboardListen
         """Close on our own initiative, without reporting a lost connection."""
         if not self.closed:
             self.closed = True
+            self._keyboard_closed()
             self.atv.close()
 
     def _lost(self) -> None:
         if not self.closed:
             self.closed = True
             self.playing = None
-            self.keyboard = False
+            self._keyboard_closed()
             self.atv.close()
             self.publish()
 
@@ -128,8 +133,34 @@ class AppleTVSession(DeviceListener, PowerListener, PushListener, KeyboardListen
     def focusstate_update(
         self, old_state: KeyboardFocusState, new_state: KeyboardFocusState
     ) -> None:
-        self.keyboard = new_state == KeyboardFocusState.Focused
-        self.publish()
+        if new_state == KeyboardFocusState.Focused:
+            self._keyboard_opened()
+        else:
+            self._keyboard_closed()
+            self.publish()
+
+    def _keyboard_opened(self) -> None:
+        self._keyboard_closed()
+        self._reading = asyncio.create_task(self._read_text())
+
+    def _keyboard_closed(self) -> None:
+        if self._reading:
+            self._reading.cancel()
+            self._reading = None
+        self.keyboard = False
+        self.text = None
+
+    async def _read_text(self) -> None:
+        """Announce the text field only once we know what's already in it."""
+        try:
+            text = await self.atv.keyboard.text_get()
+        except Exception as error:  # Typing still works without it.
+            _LOGGER.info("Couldn't read the text field: %s", error)
+            text = None
+        if not self.closed:
+            self.keyboard = True
+            self.text = text or ""
+            self.publish()
 
     def playstatus_update(self, updater: Any, playstatus: Any) -> None:
         if playstatus.device_state in (DeviceState.Idle, DeviceState.Stopped):
@@ -380,7 +411,15 @@ class AppleTVBackend:
             raise HelperError(
                 "no_text_field", "Select a text field on the Apple TV first."
             )
-        await session.atv.keyboard.text_set(text)
+        keyboard = session.atv.keyboard
+        current = await keyboard.text_get() or ""
+        # Adding to the end avoids a flash of empty text, and a new search, for
+        # every letter.
+        if text != current and text.startswith(current):
+            await keyboard.text_append(text[len(current) :])
+        elif text != current:
+            await keyboard.text_set(text)
+        session.text = text
 
     async def close(self) -> None:
         for device_id in list(self._pairings):

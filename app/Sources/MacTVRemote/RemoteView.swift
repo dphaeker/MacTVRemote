@@ -4,7 +4,6 @@ import SwiftUI
 struct RemoteView: View {
     let model: RemoteModel
     let device: Device
-    @State private var text = ""
     @State private var showingApps = false
     @FocusState private var remoteFocused: Bool
 
@@ -79,10 +78,16 @@ struct RemoteView: View {
 
     private var typing: some View {
         HStack {
-            TextField("Type on \(device.name)", text: $text)
-                .textFieldStyle(.roundedBorder)
-                .onSubmit(sendText)
-            Button("Send", action: sendText)
+            Image(systemName: "keyboard").foregroundStyle(.secondary)
+            TextField(
+                "Start typing",
+                text: Binding(
+                    get: { model.typed[device.id] ?? "" },
+                    set: { value in Task { await model.type(value, on: device) } })
+            )
+            .textFieldStyle(.roundedBorder)
+            .onSubmit(finishTyping)
+            if device.kind == .ps5 { Button("Done", action: finishTyping) }
         }
         .frame(maxWidth: 380)
     }
@@ -99,7 +104,12 @@ struct RemoteView: View {
     }
 
     private var shortcuts: String {
-        device.kind == .ps5
+        if state?.keyboard == true {
+            return device.kind == .ps5
+                ? "Type and it appears on your TV · Return is Done · Esc goes back"
+                : "Type and it appears on your TV · Arrow keys still move · Esc goes back"
+        }
+        return device.kind == .ps5
             ? "Arrow keys move · Return selects · Esc goes back · H goes home"
             : "Arrow keys move · Return selects · Esc goes back · Space plays or pauses · H goes home"
     }
@@ -111,11 +121,9 @@ struct RemoteView: View {
         Task { await model.press(button, hold: hold, on: device) }
     }
 
-    private func sendText() {
-        let value = text
-        text = ""
+    private func finishTyping() {
         remoteFocused = true
-        Task { await model.type(value, on: device) }
+        Task { await model.finishTyping(on: device) }
     }
 
     private func handleKey(_ key: KeyPress) -> KeyPress.Result {
@@ -128,9 +136,12 @@ struct RemoteView: View {
         case .leftArrow: press(.left, false)
         case .rightArrow: press(.right, false)
         default:
+            // While a text field is open on the device, letters go there.
+            if model.typeKey(key.characters, on: device) { return .handled }
             // Only arrows repeat: holding Return shouldn't open things over and over.
             guard key.phase == .down else { return .handled }
             switch key.key {
+            case .return where state?.keyboard == true && device.kind == .ps5: finishTyping()
             case .return: press(.select, false)
             case .escape: press(.back, false)
             case .space where device.kind == .appleTV: press(.playPause, false)

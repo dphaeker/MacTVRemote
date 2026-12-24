@@ -20,7 +20,7 @@ from .store import Store
 _LOGGER = logging.getLogger(__name__)
 
 # Commands whose order matters: they run one after another for each device.
-ORDERED = {"press", "text", "launch", "power"}
+ORDERED = {"press", "text", "text_done", "launch", "power"}
 
 
 class Server:
@@ -107,6 +107,10 @@ class Server:
             )
         if method == "power":
             return await backend.power(device_id, params["on"])
+        if method == "text":
+            return await backend.text(device_id, params["text"])
+        if method == "text_done" and backend is self.ps5:
+            return await self.ps5.text_done(device_id)
         if method in ("pair_cancel", "connect", "disconnect", "forget"):
             return await getattr(backend, method)(device_id)
         if backend is self.appletv:
@@ -114,8 +118,6 @@ class Server:
                 return await self.appletv.apps(device_id)
             if method == "launch":
                 return await self.appletv.launch(device_id, params["app"])
-            if method == "text":
-                return await self.appletv.text(device_id, params["text"])
         raise HelperError("unsupported", "This device doesn't support that.")
 
     async def _scan(self, address: str | None) -> list[dict]:

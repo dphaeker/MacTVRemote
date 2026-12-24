@@ -133,4 +133,33 @@ final class RemoteModelTests: XCTestCase {
         XCTAssertEqual(helper.requests.last?.params["button"] as? String, "volume_up")
         XCTAssertEqual(helper.requests.last?.params["action"] as? String, "hold")
     }
+
+    private func typing(_ text: String, keyboard: Bool = true) -> DeviceState {
+        DeviceState(
+            id: "appletv:1", connected: true, power: .on, playing: nil, keyboard: keyboard,
+            text: text)
+    }
+
+    func testKeysEditTheOpenTextField() async throws {
+        let model = await scanned(pairedTV)
+        let device = model.devices[0]
+        XCTAssertFalse(model.typeKey("a", on: device), "no text field is open")
+        model.receive(typing("se"))
+        XCTAssertTrue(model.typeKey("v", on: device))
+        XCTAssertTrue(model.typeKey(" ", on: device))
+        XCTAssertTrue(model.typeKey("\u{7F}", on: device))
+        XCTAssertFalse(model.typeKey("\u{F700}", on: device), "an arrow key")
+        XCTAssertFalse(model.typeKey("\r", on: device))
+        XCTAssertFalse(model.typeKey("\u{1B}", on: device))
+        // A late echo from the device doesn't undo typing.
+        model.receive(typing("se"))
+        XCTAssertEqual(model.typed[device.id], "sev")
+        for _ in 0..<1000 where helper.requests.last?.params["text"] as? String != "sev" {
+            await Task.yield()
+        }
+        XCTAssertEqual(helper.requests.last?.params["text"] as? String, "sev")
+        model.receive(typing("", keyboard: false))
+        XCTAssertNil(model.typed[device.id])
+        XCTAssertFalse(model.typeKey("a", on: device))
+    }
 }

@@ -19,6 +19,8 @@ public final class RemoteModel {
     public private(set) var devices: [Device] = []
     public private(set) var states: [Device.ID: DeviceState] = [:]
     public private(set) var apps: [Device.ID: [TVApp]] = [:]
+    /// What's in the text field that's open on each device.
+    public private(set) var typed: [Device.ID: String] = [:]
     public private(set) var scanning = false
     public private(set) var hasScanned = false
     /// Devices with a connection or power change in progress.
@@ -29,6 +31,7 @@ public final class RemoteModel {
     public var errorMessage: String?
     public var selection: Device.ID?
 
+    @ObservationIgnored private var sending: Set<Device.ID> = []
     @ObservationIgnored public var connection: (any HelperConnection)?
 
     public init() {}
@@ -49,11 +52,23 @@ public final class RemoteModel {
     }
 
     public func receive(_ state: DeviceState) {
+        apply(state)
+    }
+
+    private func apply(_ state: DeviceState) {
+        // Only take the device's text when a field opens. After that it echoes
+        // what was typed here, sometimes late.
+        if !state.keyboard {
+            typed[state.id] = nil
+        } else if states[state.id]?.keyboard != true {
+            typed[state.id] = state.text ?? ""
+        }
         states[state.id] = state
     }
 
     public func helperStopped() {
         states = [:]
+        typed = [:]
         busy = []
         errorMessage = HelperError.stopped.message
     }
@@ -180,7 +195,7 @@ public final class RemoteModel {
         await whileBusy(device) {
             let state: DeviceState = try await self.helper().call(
                 "connect", ["device": device.id])
-            self.states[device.id] = state
+            self.apply(state)
         }
         if device.kind == .appleTV, states[device.id]?.connected == true {
             await loadApps(device)
@@ -204,9 +219,53 @@ public final class RemoteModel {
         }
     }
 
+    /// Make the device's open text field say `text`. While one change is on its
+    /// way, later ones are combined, so fast typing doesn't fall behind.
     public func type(_ text: String, on device: Device) async {
+        guard states[device.id]?.keyboard == true else { return }
+        typed[device.id] = text
+        guard !sending.contains(device.id) else { return }
+        sending.insert(device.id)
+        defer { sending.remove(device.id) }
+        var sent: String?
+        while let latest = typed[device.id], latest != sent {
+            do {
+                try await helper().send("text", ["device": device.id, "text": latest])
+            } catch {
+                show(error)
+                return
+            }
+            sent = latest
+        }
+    }
+
+    /// Apply a key press to the open text field. Returns false if the key
+    /// doesn't type anything.
+    public func typeKey(_ characters: String, on device: Device) -> Bool {
+        guard let text = typed[device.id], let edited = Self.edit(text, with: characters) else {
+            return false
+        }
+        // Set it now, so the next key press builds on this one.
+        typed[device.id] = edited
+        Task { await type(edited, on: device) }
+        return true
+    }
+
+    nonisolated static func edit(_ text: String, with characters: String) -> String? {
+        if characters == "\u{7F}" || characters == "\u{08}" { return String(text.dropLast()) }
+        let types = !characters.isEmpty && characters.unicodeScalars.allSatisfy { scalar in
+            // Function and arrow keys arrive as private-use characters.
+            !(0xF700...0xF8FF).contains(scalar.value)
+                && scalar.properties.generalCategory != .control
+        }
+        return types ? text + characters : nil
+    }
+
+    /// Press Done on the PS5's on-screen keyboard.
+    public func finishTyping(on device: Device) async {
+        guard device.kind == .ps5 else { return }
         await attempt {
-            try await self.helper().send("text", ["device": device.id, "text": text])
+            try await self.helper().send("text_done", ["device": device.id])
         }
     }
 
@@ -221,6 +280,7 @@ public final class RemoteModel {
             try await self.helper().send("forget", ["device": device.id])
             self.states[device.id] = nil
             self.apps[device.id] = nil
+            self.typed[device.id] = nil
             if let index = self.devices.firstIndex(where: { $0.id == device.id }) {
                 self.devices[index].paired = false
             }
