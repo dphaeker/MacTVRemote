@@ -5,7 +5,11 @@ set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 build="$root/build"
-app="$build/MacTVRemote.app"
+# Assemble and sign outside the project: in a folder that iCloud syncs, such as
+# the Desktop, macOS tags the files and codesign then refuses them.
+staging="$(mktemp -d)"
+trap 'rm -rf "${staging:?}"' EXIT
+app="$staging/MacTVRemote.app"
 python_version=3.13
 
 mkdir -p "$build"
@@ -29,7 +33,6 @@ echo "Preparing Python"
 "$uv" python install --quiet --no-bin --install-dir "$build/python" "$python_version"
 python_home="$(find "$build/python" -maxdepth 1 -type d -name "cpython-$python_version.*" | sort -V | tail -1)"
 
-rm -rf "${build:?}/MacTVRemote.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$binary" "$app/Contents/MacOS/"
 cp "$root/app/Info.plist" "$app/Contents/"
@@ -50,6 +53,10 @@ export PYTHONPATH="$app/Contents/Resources/helper:$app/Contents/Resources/helper
 # Compile now: nothing may change inside the app once it is signed.
 "$python" -m compileall -q "$app/Contents/Resources" >/dev/null || true
 
+xattr -cr "$app"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
-echo "Built $app"
+
+rm -rf "${build:?}/MacTVRemote.app"
+ditto "$app" "$build/MacTVRemote.app"
+echo "Built $build/MacTVRemote.app"
