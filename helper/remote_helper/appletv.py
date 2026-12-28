@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from copy import deepcopy
 import logging
 from typing import Any, Callable
 
@@ -26,12 +27,17 @@ from pyatv.interface import (
     PushListener,
 )
 
+from . import airplay_name
 from .errors import HelperError
 from .store import Store
 
 _LOGGER = logging.getLogger(__name__)
 
 SCAN_SECONDS = 4
+CHECK_SECONDS = 10
+CLIENT_NAME = "MacTVRemote"
+airplay_name.install(CLIENT_NAME)
+
 # Buttons that take a tap/hold action, and the pyatv method behind each.
 ACTION_BUTTONS = {
     "up": "up",
@@ -254,7 +260,13 @@ class AppleTVBackend:
     # Pairing
 
     async def pair_begin(self, device_id: str, service: str | None) -> dict:
-        protocol = Protocol.AirPlay if service == "airplay" else Protocol.Companion
+        """Ask the TV to show a code.
+
+        The usual service is Companion. "airplay" adds now-playing details to a
+        paired TV. "airplay_first" pairs from scratch over AirPlay, for TVs that
+        accept a Companion request but never show its code.
+        """
+        protocol = Protocol.AirPlay if service else Protocol.Companion
         await self.pair_cancel(device_id)
         config = await self._config(device_id)
         details = config.get_service(protocol)
@@ -265,11 +277,11 @@ class AppleTVBackend:
             raise HelperError(
                 "pairing_disabled",
                 "This Apple TV isn't accepting new remotes. On the Apple TV, open "
-                "Settings > AirPlay and HomeKit and set Allow Access to Anyone on "
-                "the Same Network.",
+                "Settings > AirPlay and Apple Home and set Allow Access to Anyone "
+                "on the Same Network.",
             )
         pairing = await pyatv.pair(
-            config, protocol, asyncio.get_running_loop(), name="MacTVRemote"
+            config, protocol, asyncio.get_running_loop(), name=CLIENT_NAME
         )
         try:
             await pairing.begin()
@@ -309,6 +321,12 @@ class AppleTVBackend:
             identifiers=config.all_identifiers,
         )
         record["credentials"][protocol.name] = credentials
+        if (
+            protocol == Protocol.AirPlay
+            and Protocol.Companion.name not in record["credentials"]
+            and await self._companion_accepts(config, credentials)
+        ):
+            record["credentials"][Protocol.Companion.name] = credentials
         self._store.save_device(device_id, record)
         await self.disconnect(device_id)
 
@@ -320,6 +338,25 @@ class AppleTVBackend:
             and Protocol.AirPlay.name not in record["credentials"]
         )
         return {"next": "airplay" if offer_airplay else None}
+
+    async def _companion_accepts(self, config: Any, credentials: str) -> bool:
+        """Check whether an AirPlay pairing also works for Companion.
+
+        Apple TVs keep one list of paired remotes, so it normally does. Without
+        it the buttons still work over AirPlay, but not apps or typing.
+        """
+        config = deepcopy(config)
+        config.get_service(Protocol.AirPlay).credentials = None
+        config.set_credentials(Protocol.Companion, credentials)
+        try:
+            atv = await asyncio.wait_for(
+                pyatv.connect(config, asyncio.get_running_loop()), CHECK_SECONDS
+            )
+        except Exception as error:
+            _LOGGER.warning("Companion didn't accept the AirPlay pairing: %s", error)
+            return False
+        atv.close()
+        return True
 
     async def pair_cancel(self, device_id: str) -> None:
         pairing = self._pairings.pop(device_id, None)
@@ -395,6 +432,10 @@ class AppleTVBackend:
 
     async def apps(self, device_id: str) -> list[dict]:
         session = await self._session(device_id)
+        if not session.atv.features.in_state(
+            [FeatureState.Available, FeatureState.Unknown], FeatureName.AppList
+        ):
+            return []
         apps = await session.atv.apps.app_list()
         return sorted(
             ({"id": app.identifier, "name": app.name} for app in apps),

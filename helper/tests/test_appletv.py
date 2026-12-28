@@ -60,8 +60,19 @@ async def simulator(monkeypatch):
                 pairing_requirement=pyatv.const.PairingRequirement.Mandatory,
             )
         )
+        if state.airplay_port:
+            config.add_service(
+                ManualService(
+                    "living-room",
+                    Protocol.AirPlay,
+                    state.airplay_port,
+                    {"features": "0x4A7FDFD5,0xBC157FDE"},
+                    pairing_requirement=pyatv.const.PairingRequirement.Mandatory,
+                )
+            )
         return [config]
 
+    state.airplay_port = None
     monkeypatch.setattr(pyatv, "scan", scan)
     yield state
     await factory.cleanup()
@@ -70,6 +81,77 @@ async def simulator(monkeypatch):
 async def pair(client):
     await client.call("pair_begin", device=DEVICE)
     return await client.call("pair_finish", device=DEVICE, pin=PIN)
+
+
+@pytest.fixture
+async def airplay(simulator):
+    """AirPlay pairing that, like tvOS 27, needs the client's name."""
+    from pyatv.auth.hap_tlv8 import TlvValue, read_tlv
+    from pyatv.protocols.companion.server_auth import CompanionServerAuth
+    from pyatv.support.http import (
+        BasicHttpServer,
+        HttpResponse,
+        HttpSimpleRouter,
+        http_server,
+    )
+
+    class Pairing(CompanionServerAuth, HttpSimpleRouter):
+        def __init__(self):
+            CompanionServerAuth.__init__(self, "Living Room")
+            HttpSimpleRouter.__init__(self)
+            self.code_shown_for = None
+            self.reply = b""
+            self.add_route("POST", "/pair-pin-start", self.start)
+            self.add_route("POST", "/pair-setup", self.setup)
+
+        def respond(self, body):
+            return HttpResponse("HTTP", "1.1", 200, "OK", {}, body)
+
+        def start(self, request):
+            self.code_shown_for = request.headers.get("X-Apple-Client-Name")
+            return self.respond(b"")
+
+        def setup(self, request):
+            step = int.from_bytes(read_tlv(request.body)[TlvValue.SeqNo], "little")
+            getattr(self, f"_m{step}_setup")(read_tlv(request.body))
+            return self.respond(self.reply)
+
+        def send_to_client(self, frame_type, data):
+            self.reply = data["_pd"]
+
+        def enable_encryption(self, output_key, input_key):
+            pass
+
+    pairing = Pairing()
+    server, simulator.airplay_port = await http_server(
+        lambda: BasicHttpServer(pairing)
+    )
+    yield pairing
+    server.close()
+
+
+async def pair_over_airplay(client):
+    await client.call("pair_begin", device=DEVICE, service="airplay_first")
+    return await client.call("pair_finish", device=DEVICE, pin=PIN)
+
+
+async def test_airplay_pairing_also_covers_companion(client, simulator, airplay):
+    assert await pair_over_airplay(client) == {"next": None}
+    assert airplay.code_shown_for == "MacTVRemote"
+    saved = client.server.appletv._store.device(DEVICE)["credentials"]
+    assert saved["AirPlay"] == saved["Companion"]
+
+
+async def test_airplay_pairing_alone_when_companion_refuses(
+    client, simulator, airplay, monkeypatch
+):
+    async def refuse(*args, **kwargs):
+        raise pyatv.exceptions.AuthenticationError("no")
+
+    monkeypatch.setattr(pyatv, "connect", refuse)
+    assert await pair_over_airplay(client) == {"next": None}
+    saved = client.server.appletv._store.device(DEVICE)["credentials"]
+    assert list(saved) == ["AirPlay"]
 
 
 async def test_pair_then_connect(client, simulator):

@@ -57,8 +57,9 @@ struct PairingView: View {
             ProgressView()
         case .signIn(let url):
             signIn(url)
-        case .code(let digits, _):
+        case .code(let digits, let service):
             codeEntry(digits: digits)
+            if device.kind == .appleTV { noCodeHelp(service: service) }
         case .offerNowPlaying:
             Text("Enter one more code to also see what's playing.")
                 .foregroundStyle(.secondary)
@@ -119,6 +120,28 @@ struct PairingView: View {
                 .buttonStyle(.borderedProminent)
                 .disabled(code.count != digits)
         }
+    }
+
+    @ViewBuilder
+    private func noCodeHelp(service: String?) -> some View {
+        Divider()
+        Text("No code on the TV?").font(.headline)
+        if service == nil {
+            Button("Try Another Way") { Task { await model.pairAnotherWay(device) } }
+        } else {
+            Button("Ask for a New Code") {
+                Task { await model.beginPairing(device, service: service) }
+            }
+        }
+        Text(
+            "If that doesn't help, open Settings on the Apple TV. In AirPlay and Apple "
+                + "Home, set Allow Access to Anyone on the Same Network and turn off Require "
+                + "Password. In General > Restrictions, allow AirPlay Settings and Remote App "
+                + "Pairing."
+        )
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func submit(_ digits: Int) {

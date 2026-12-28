@@ -83,6 +83,15 @@ final class RemoteModelTests: XCTestCase {
         XCTAssertFalse(model.devices[0].paired)
     }
 
+    func testCancellingTheOtherWayToPairLeavesTheDeviceUnpaired() async {
+        let model = await scanned(tv.replacingOccurrences(of: "%@", with: "false"))
+        helper.replies["pair_begin"] = .success(#"{"digits":4}"#)
+        await model.pairAnotherWay(model.devices[0])
+        XCTAssertEqual(model.pairing, .code(digits: 4, service: "airplay_first"))
+        await model.cancelPairing(model.devices[0])
+        XCTAssertFalse(model.devices[0].paired)
+    }
+
     func testCancellingTheOptionalStepKeepsTheDevicePaired() async {
         let model = await scanned(newTV)
         helper.replies["pair_begin"] = .success(#"{"digits":4}"#)

@@ -132,6 +132,11 @@ public final class RemoteModel {
         }
     }
 
+    /// Ask an Apple TV that never showed its code to show one another way.
+    public func pairAnotherWay(_ device: Device) async {
+        await beginPairing(device, service: "airplay_first")
+    }
+
     public func saveAccount(_ value: String, for device: Device) async {
         let step = pairing
         pairingError = nil
@@ -177,7 +182,7 @@ public final class RemoteModel {
         // Backing out of the optional second step still leaves a paired device.
         let alreadyPaired: Bool
         switch pairing {
-        case .offerNowPlaying, .code(_, service: .some): alreadyPaired = true
+        case .offerNowPlaying, .code(_, service: "airplay"): alreadyPaired = true
         default: alreadyPaired = false
         }
         pairing = .idle

@@ -27,7 +27,14 @@ When macOS asks, allow MacTVRemote to find devices on your local network.
 ## Pair
 
 **Apple TV:** select it, click Pair, and enter the code on the TV. A second,
-optional code turns on now-playing details.
+optional code turns on now-playing details. If no code appears on the TV, click
+Try Another Way, which asks for it over AirPlay instead. If that doesn't work
+either, check these on the Apple TV:
+
+- Settings > AirPlay and Apple Home: Allow Access is Anyone on the Same Network,
+  and Require Password is off.
+- Settings > General > Restrictions: AirPlay Settings and Remote App Pairing are
+  allowed.
 
 **PS5:**
 
